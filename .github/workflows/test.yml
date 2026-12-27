@@ -1,0 +1,30 @@
+name: Daily config test
+on:
+  schedule:
+    - cron: '30 7 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Xray
+        run: |
+          curl -sL -o xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          unzip -o xray.zip xray >/dev/null
+          chmod +x xray
+          ./xray version | head -1
+      - name: Fetch and test configs
+        env:
+          XRAY: ./xray
+        run: python3 tester.py
+      - name: Commit results
+        run: |
+          git config user.name "config-tester"
+          git config user.email "actions@github.com"
+          git add results.json subscription.txt
+          git diff --cached --quiet || git commit -m "Daily tested configs $(date -u +%F)"
+          git push
