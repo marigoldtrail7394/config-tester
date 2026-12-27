@@ -3,7 +3,7 @@ import base64, collections, concurrent.futures, json, os, pathlib, re, select, s
 import urllib.parse, urllib.request
 
 BASE = pathlib.Path(__file__).resolve().parent
-XRAY = pathlib.Path(os.environ.get('XRAY','./xray'))
+XRAY = pathlib.Path(os.environ.get('XRAY','./xray')).resolve()
 
 def b64d(s):
     s = urllib.parse.unquote(s).strip()
