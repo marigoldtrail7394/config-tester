@@ -253,6 +253,56 @@ def xray_batch(cands):
         try: proc.wait(timeout=5)
         except Exception: proc.kill()
 
+def speed_round(cands):
+    """Download speed test through each config, one at a time so parallel
+    downloads do not distort each other. 3 MB from Cloudflare speed test."""
+    _batch[0] += 1
+    base = 20000 + _batch[0]*200
+    inbounds, outbounds, rules = [], [], []
+    for i, c in enumerate(cands):
+        c['_socks_port'] = base + i
+        inbounds.append({'tag':f'in{i}','port':base+i,'listen':'127.0.0.1',
+                         'protocol':'socks','settings':{'udp':False}})
+        ob = json.loads(json.dumps(c['outbound'])); ob['tag'] = f'out{i}'
+        outbounds.append(ob)
+        rules.append({'type':'field','inboundTag':[f'in{i}'],'outboundTag':f'out{i}'})
+    cfg = {'log':{'loglevel':'error'},'inbounds':inbounds,'outbounds':outbounds,
+           'routing':{'rules':rules}}
+    pth = BASE / 'xray-test.json'; pth.write_text(json.dumps(cfg))
+    chk = subprocess.run([str(XRAY),'run','-test','-c',str(pth)], capture_output=True, text=True)
+    if 'Configuration OK' not in (chk.stdout + chk.stderr):
+        m = re.search(r'tag out(\d+)', chk.stdout + chk.stderr)
+        if m:
+            bad = int(m.group(1))
+            return speed_round([c for i,c in enumerate(cands) if i != bad])
+        print('speed round config invalid'); return cands
+    proc = subprocess.Popen([str(XRAY),'run','-c',str(pth)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    try:
+        for c in cands:
+            c['speed_mbps'] = None
+            try:
+                r = subprocess.run(['curl','-sS','--max-time','12','--socks5-hostname',
+                                    f"127.0.0.1:{c['_socks_port']}",
+                                    '-o','/dev/null','-w','%{size_download} %{time_total}',
+                                    'https://speed.cloudflare.com/__down?bytes=3000000'],
+                                   capture_output=True, text=True, timeout=15)
+                parts = r.stdout.split()
+                if r.returncode == 0 and len(parts) == 2:
+                    size, secs = float(parts[0]), float(parts[1])
+                    if size > 100000 and secs > 0:
+                        c['speed_mbps'] = round(size * 8 / secs / 1_000_000, 2)
+            except Exception:
+                pass
+            print('speed', c.get('country',''), c['speed_mbps'], 'Mbps', c['kind'])
+    finally:
+        proc.terminate()
+        try: proc.wait(timeout=5)
+        except Exception: proc.kill()
+    return cands
+
+
 def main():
     allc, seen = [], set()
     bad = ['t.me','telegram','@','oneclickvpn','cnt-cafe','alirewa','matin']
@@ -328,15 +378,19 @@ def main():
             confirmed.append(c)
     confirmed.sort(key=lambda c: (NEAR.index(c['country']) if c['country'] in NEAR else 99, c['avg_ms']))
     print('passed both rounds:', len(confirmed))
+    print('speed testing top', min(len(confirmed), 30))
+    speed_round(confirmed[:30])
+    for c in confirmed[30:]:
+        c.setdefault('speed_mbps', None)
     final = confirmed + [c for c in final[40:]]
     out = []
     for c in final:
-        c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms'])
+        c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms']); c.setdefault('speed_mbps', None)
         flag = ''.join(chr(0x1F1E6+ord(ch)-65) for ch in c['country']) if len(c['country'])==2 else ''
         proto = c['scheme'].upper() + (' Reality' if 'reality' in c['kind'] else ' TLS' if c['kind'].endswith('tls') else '')
         renamed = c['line'].split('#')[0] + '#' + urllib.parse.quote(
             f"{flag} {NAMES.get(c['country'], c['country'])} | {proto} | {CHANNEL}")
-        out.append({k: c[k] for k in ('line','source','scheme','host','port','kind','tcp_ms','test_ms','test_ms2','avg_ms','exit_ip','country','claimed')} | {'renamed': renamed})
+        out.append({k: c[k] for k in ('line','source','scheme','host','port','kind','tcp_ms','test_ms','test_ms2','avg_ms','speed_mbps','exit_ip','country','claimed')} | {'renamed': renamed})
     (BASE/'results.json').write_text(json.dumps(
         {'generated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
          'tested_pool': len(pool), 'tcp_alive': len(alive), 'good': out},
@@ -344,7 +398,7 @@ def main():
     (BASE/'subscription.txt').write_text('\n'.join(c['renamed'] for c in out[:20]))
     print('FINAL good:', len(out))
     for c in out[:30]:
-        print(c['country'], c['test_ms'], 'ms', c['kind'], c['source'])
+        print(c['country'], c['test_ms'], 'ms', c.get('speed_mbps'), 'Mbps', c['kind'], c['source'])
 
 if __name__ == '__main__':
     main()
