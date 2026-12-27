@@ -333,15 +333,28 @@ def main():
             allc.append(c)
     print('parsed unique clean:', len(allc))
     # near-country claimed first, then strong protocols; one per host
+    # Hamrah Aval feedback (2026-12-27): Reality-direct and plain SS configs
+    # that passed abroad did not connect in Iran. Stratify the pool by
+    # source+protocol so CDN-style WS/gRPC TLS configs get tested too.
+    for c in allc:
+        if c['kind'] in ('vless-ws-tls','trojan-ws-tls','vmess-ws-tls','vless-grpc-tls','trojan-grpc-tls'):
+            c['score'] += 40
+        if c['source'] in ('cnt','alirewa','alirewa2','kamaji'):
+            c['score'] += 15
     allc.sort(key=lambda c: (NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, -c['score']))
-    pool, hosts = [], set()
+    groups = collections.defaultdict(list)
+    hosts = set()
     for c in allc:
         h = c['host'].lower()
         if h in hosts:
             continue
-        hosts.add(h); pool.append(c)
-        if len(pool) >= 1500:
-            break
+        hosts.add(h)
+        groups[(c['source'], c['kind'])].append(c)
+    pool = []
+    while len(pool) < 1500 and any(groups.values()):
+        for key in sorted(groups, key=lambda k: -groups[k][0]['score'] if groups[k] else 0):
+            if groups[key] and len(pool) < 1500:
+                pool.append(groups[key].pop(0))
     print('candidate pool:', len(pool), collections.Counter(c['claimed'] for c in pool).most_common(15))
     with concurrent.futures.ThreadPoolExecutor(max_workers=60) as ex:
         alive = [c for c in ex.map(tcp_check, pool) if c]
