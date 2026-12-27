@@ -16,6 +16,7 @@ jobs:
           curl -sL -o xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
           unzip -o xray.zip xray >/dev/null
           chmod +x xray
+          sudo cp xray /usr/local/bin/xray
           ./xray version | head -1
       - name: Fetch and test configs
         env:
