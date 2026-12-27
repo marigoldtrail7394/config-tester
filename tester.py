@@ -358,7 +358,16 @@ def main():
     print('candidate pool:', len(pool), collections.Counter(c['claimed'] for c in pool).most_common(15))
     with concurrent.futures.ThreadPoolExecutor(max_workers=60) as ex:
         alive = [c for c in ex.map(tcp_check, pool) if c]
-    alive.sort(key=lambda c: (NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, c['tcp_ms']))
+    def kind_pri(c):
+        if c['kind'] in ('vless-ws-tls','trojan-ws-tls','vmess-ws-tls','vless-grpc-tls','trojan-grpc-tls','vless-httpupgrade-tls'):
+            return 0
+        if 'tls' in c['kind']:
+            return 1
+        if 'reality' in c['kind']:
+            return 2
+        return 3
+    alive.sort(key=lambda c: (kind_pri(c), NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, c['tcp_ms']))
+    print('alive kinds:', collections.Counter(c['kind'] for c in alive).most_common(12))
     print('tcp alive:', len(alive))
     good = []
     for start in range(0, min(len(alive), 1000), 50):
