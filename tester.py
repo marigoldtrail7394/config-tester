@@ -164,6 +164,16 @@ SOURCES = {
  'morpheus_verified': 'https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/verified-iran.txt',
  'alirewa': 'https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt',
  'kamaji': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/self/tested/merged.txt',
+ 'kamaji_tr': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/TR.txt',
+ 'kamaji_ae': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/AE.txt',
+ 'kamaji_am': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/AM.txt',
+ 'kamaji_az': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/AZ.txt',
+ 'kamaji_ge': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/GE.txt',
+ 'kamaji_qa': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/QA.txt',
+ 'kamaji_kz': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/KZ.txt',
+ 'kamaji_ru': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/RU.txt',
+ 'alirewa2': 'https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub2.txt',
+ 'matin_vless': 'https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/subs/vless.txt',
 }
 NEAR = ['TR','AM','AZ','GE','IQ','AE','QA','OM','KW','BH','SA','KZ','BG','RO','CY','RU','IT','AT','CZ','DE','PL','FR','NL','GB','FI']
 FLAGS = {}
@@ -280,7 +290,7 @@ def main():
         if h in hosts:
             continue
         hosts.add(h); pool.append(c)
-        if len(pool) >= 600:
+        if len(pool) >= 1500:
             break
     print('candidate pool:', len(pool), collections.Counter(c['claimed'] for c in pool).most_common(15))
     with concurrent.futures.ThreadPoolExecutor(max_workers=60) as ex:
@@ -288,12 +298,12 @@ def main():
     alive.sort(key=lambda c: (NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, c['tcp_ms']))
     print('tcp alive:', len(alive))
     good = []
-    for start in range(0, min(len(alive), 400), 50):
+    for start in range(0, min(len(alive), 1000), 50):
         batch = alive[start:start+50]
         res = xray_batch(batch)
         good.extend(res)
         print(f'batch {start//50+1}: {len(res)}/{len(batch)} OK, total {len(good)}')
-        if len(good) >= 60:
+        if len(good) >= 80:
             break
     # rank: near exit country first, then test time; diversify by exit ip/host
     good.sort(key=lambda c: (NEAR.index(c['country']) if c['country'] in NEAR else 99, c['test_ms']))
@@ -302,13 +312,31 @@ def main():
         if c['exit_ip'] in seen_exit or c['host'].lower() in seen_host:
             continue
         seen_exit.add(c['exit_ip']); seen_host.add(c['host'].lower()); final.append(c)
+    # Second consecutive pass: retest the winners back-to-back and keep
+    # only configs that pass BOTH rounds (stability check).
+    print('second pass retest:', min(len(final), 40))
+    second = {}
+    for start in range(0, min(len(final), 40), 50):
+        for r in xray_batch(final[start:start+50]):
+            second[r['host'].lower()] = r['test_ms']
+    confirmed = []
+    for c in final[:40]:
+        ms2 = second.get(c['host'].lower())
+        if ms2:
+            c['test_ms2'] = ms2
+            c['avg_ms'] = round((c['test_ms'] + ms2) / 2)
+            confirmed.append(c)
+    confirmed.sort(key=lambda c: (NEAR.index(c['country']) if c['country'] in NEAR else 99, c['avg_ms']))
+    print('passed both rounds:', len(confirmed))
+    final = confirmed + [c for c in final[40:]]
     out = []
     for c in final:
+        c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms'])
         flag = ''.join(chr(0x1F1E6+ord(ch)-65) for ch in c['country']) if len(c['country'])==2 else ''
         proto = c['scheme'].upper() + (' Reality' if 'reality' in c['kind'] else ' TLS' if c['kind'].endswith('tls') else '')
         renamed = c['line'].split('#')[0] + '#' + urllib.parse.quote(
             f"{flag} {NAMES.get(c['country'], c['country'])} | {proto} | {CHANNEL}")
-        out.append({k: c[k] for k in ('line','source','scheme','host','port','kind','tcp_ms','test_ms','exit_ip','country','claimed')} | {'renamed': renamed})
+        out.append({k: c[k] for k in ('line','source','scheme','host','port','kind','tcp_ms','test_ms','test_ms2','avg_ms','exit_ip','country','claimed')} | {'renamed': renamed})
     (BASE/'results.json').write_text(json.dumps(
         {'generated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
          'tested_pool': len(pool), 'tcp_alive': len(alive), 'good': out},
