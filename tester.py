@@ -253,7 +253,7 @@ def xray_batch(cands):
         try: proc.wait(timeout=5)
         except Exception: proc.kill()
 
-def speed_round(cands):
+def speed_round(cands):  # quality round: stability probes + speed
     """Download speed test through each config, one at a time so parallel
     downloads do not distort each other. 3 MB from Cloudflare speed test."""
     _batch[0] += 1
@@ -280,13 +280,30 @@ def speed_round(cands):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
     try:
+        # Stability: 6 probes per config, 4s apart, all configs in parallel.
+        # Public configs that ping once but drop constantly fail here.
+        for c in cands:
+            c['_probes'] = []
+        for rnd in range(6):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=30) as ex:
+                results = list(ex.map(lambda c: curl_test((0, c)), cands))
+            for c, r in zip(cands, results):
+                c['_probes'].append(r['test_ms'] if r else None)
+            if rnd < 5:
+                time.sleep(4)
+        for c in cands:
+            ok = [x for x in c['_probes'] if x]
+            c['probe_ok'] = len(ok)
+            c['probe_total'] = 6
+            c['jitter_ms'] = round(max(ok) - min(ok)) if len(ok) > 1 else None
+            print('stability', c.get('country',''), f"{len(ok)}/6", 'jitter', c['jitter_ms'], c['kind'])
         for c in cands:
             c['speed_mbps'] = None
             try:
-                r = subprocess.run(['curl','-sS','--max-time','12','--socks5-hostname',
+                r = subprocess.run(['curl','-sS','--max-time','15','--socks5-hostname',
                                     f"127.0.0.1:{c['_socks_port']}",
                                     '-o','/dev/null','-w','%{size_download} %{time_total}',
-                                    'https://speed.cloudflare.com/__down?bytes=3000000'],
+                                    'https://speed.cloudflare.com/__down?bytes=5000000'],
                                    capture_output=True, text=True, timeout=15)
                 parts = r.stdout.split()
                 if r.returncode == 0 and len(parts) == 2:
@@ -403,16 +420,29 @@ def main():
     print('speed testing top', min(len(confirmed), 30))
     speed_round(confirmed[:30])
     for c in confirmed[30:]:
-        c.setdefault('speed_mbps', None)
+        c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
+        c.setdefault('probe_ok', None); c.setdefault('jitter_ms', None)
+    for c in confirmed:
+        q = 0
+        if c.get('probe_ok') is not None:
+            q += c['probe_ok'] * 12
+        if c.get('speed_mbps'):
+            q += min(c['speed_mbps'], 50)
+        q -= min((c.get('avg_ms') or 9999) / 50, 30)
+        if c.get('jitter_ms'):
+            q -= min(c['jitter_ms'] / 100, 20)
+        c['quality'] = round(q, 1)
+    confirmed.sort(key=lambda c: -c['quality'])
+    print('top quality:', [(c['country'], c['quality'], c.get('probe_ok'), c.get('speed_mbps')) for c in confirmed[:10]])
     final = confirmed + [c for c in final[40:]]
     out = []
     for c in final:
-        c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms']); c.setdefault('speed_mbps', None)
+        c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms']); c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
         flag = ''.join(chr(0x1F1E6+ord(ch)-65) for ch in c['country']) if len(c['country'])==2 else ''
         proto = c['scheme'].upper() + (' Reality' if 'reality' in c['kind'] else ' TLS' if c['kind'].endswith('tls') else '')
         renamed = c['line'].split('#')[0] + '#' + urllib.parse.quote(
             f"{flag} {NAMES.get(c['country'], c['country'])} | {proto} | {CHANNEL}")
-        out.append({k: c[k] for k in ('line','source','scheme','host','port','kind','tcp_ms','test_ms','test_ms2','avg_ms','speed_mbps','exit_ip','country','claimed')} | {'renamed': renamed})
+        out.append({k: c[k] for k in ('line','source','scheme','host','port','kind','tcp_ms','test_ms','test_ms2','avg_ms','speed_mbps','probe_ok','probe_total','jitter_ms','quality','exit_ip','country','claimed')} | {'renamed': renamed})
     (BASE/'results.json').write_text(json.dumps(
         {'generated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
          'tested_pool': len(pool), 'tcp_alive': len(alive), 'good': out},
