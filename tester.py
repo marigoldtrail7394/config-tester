@@ -144,6 +144,35 @@ def parse(line, source):
         return None
     return None
 
+CDN_SUFFIXES = ('.workers.dev','.pages.dev','.cloudfront.net','.akamaiedge.net','.akamaized.net',
+ '.fastly.net','.azureedge.net','.cloudflare.com','.arvancloud.ir','.cdn77.org','.b-cdn.net',
+ '.stackpathdns.com','.edgecastcdn.net','.llnwd.net','.gcdn.co','.cachefly.net')
+def cdn_score(c):
+    """How much this looks like real CDN fronting, which is what survives
+    Hamrah Aval filtering. 2026-12-30 feedback: WS/gRPC configs whose
+    address was a bare IP or an unrelated domain with mismatched SNI
+    passed abroad and did not connect on Hamrah Aval at all."""
+    host = c['host'].lower()
+    st = c['outbound'].get('streamSettings', {})
+    sni = (st.get('tlsSettings', {}) or {}).get('serverName', '').lower()
+    ws_host = ((st.get('wsSettings', {}) or {}).get('headers', {}) or {}).get('Host', '').lower()
+    sc = 0
+    if re.fullmatch(r'[0-9.]+', host):
+        sc -= 40  # bare IP address: no CDN in front
+    else:
+        sc += 15
+    if sni:
+        sc += 10
+        if sni == host:
+            sc += 25
+        if any(sni.endswith(x) or host.endswith(x) for x in CDN_SUFFIXES):
+            sc += 35
+    if ws_host and sni and ws_host == sni:
+        sc += 15
+    if c['port'] == 443:
+        sc += 10
+    return sc
+
 def score(c):
     s = 0
     kind = c['kind']
@@ -174,12 +203,15 @@ SOURCES = {
  'kamaji_ru': 'https://raw.githubusercontent.com/shabane/kamaji/master/hub/RU.txt',
  'alirewa2': 'https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub2.txt',
  'matin_vless': 'https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/subs/vless.txt',
+ 'barryfar': 'https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/All_Configs_Sub.txt',
+ 'mahdibland': 'https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt',
+ 'epodonios': 'https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt',
 }
 NEAR = ['TR','AM','AZ','GE','IQ','AE','QA','OM','KW','BH','SA','KZ','BG','RO','CY','RU','IT','AT','CZ','DE','PL','FR','NL','GB','FI']
 FLAGS = {}
 for cc in NEAR + ['US','SE','ES','CA','SG','HK','JP','KR','CH','BE','EE','LV','LT','IR']:
     FLAGS[''.join(chr(0x1F1E6+ord(ch)-65) for ch in cc)] = cc
-CHANNEL = os.environ.get('CHANNEL', '@YourChannel')
+CHANNEL = os.environ.get('CHANNEL', '')
 NAMES = {'TR':'ترکیه','AE':'امارات','AM':'ارمنستان','AZ':'آذربایجان','GE':'گرجستان','IQ':'عراق','QA':'قطر','OM':'عمان','KW':'کویت','BH':'بحرین','SA':'عربستان','KZ':'قزاقستان','BG':'بلغارستان','RO':'رومانی','CY':'قبرس','RU':'روسیه','IT':'ایتالیا','AT':'اتریش','CZ':'چک','DE':'آلمان','PL':'لهستان','FR':'فرانسه','NL':'هلند','GB':'انگلیس','FI':'فنلاند','US':'آمریکا','SE':'سوئد','ES':'اسپانیا','CA':'کانادا','SG':'سنگاپور','HK':'هنگ‌کنگ','JP':'ژاپن','KR':'کره جنوبی','CH':'سوئیس','BE':'بلژیک','EE':'استونی','LV':'لتونی','LT':'لیتوانی'}
 
 def fetch(url):
@@ -345,7 +377,8 @@ def main():
             if key in seen:
                 continue
             seen.add(key)
-            c['score'] = score(c)
+            c['cdn'] = cdn_score(c)
+            c['score'] = score(c) + c['cdn']
             c['claimed'] = next((cc for f,cc in FLAGS.items() if f in c['remark']), '')
             allc.append(c)
     print('parsed unique clean:', len(allc))
@@ -383,7 +416,7 @@ def main():
         if 'reality' in c['kind']:
             return 2
         return 3
-    alive.sort(key=lambda c: (kind_pri(c), NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, c['tcp_ms']))
+    alive.sort(key=lambda c: (kind_pri(c), -c.get('cdn',0), NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, c['tcp_ms']))
     print('alive kinds:', collections.Counter(c['kind'] for c in alive).most_common(12))
     print('tcp alive:', len(alive))
     good = []
@@ -395,7 +428,7 @@ def main():
         if len(good) >= 80:
             break
     # rank: near exit country first, then test time; diversify by exit ip/host
-    good.sort(key=lambda c: (NEAR.index(c['country']) if c['country'] in NEAR else 99, c['test_ms']))
+    good.sort(key=lambda c: (kind_pri(c), -c.get('cdn',0), NEAR.index(c['country']) if c['country'] in NEAR else 99, c['test_ms']))
     final, seen_exit, seen_host = [], set(), set()
     for c in good:
         if c['exit_ip'] in seen_exit or c['host'].lower() in seen_host:
@@ -403,23 +436,23 @@ def main():
         seen_exit.add(c['exit_ip']); seen_host.add(c['host'].lower()); final.append(c)
     # Second consecutive pass: retest the winners back-to-back and keep
     # only configs that pass BOTH rounds (stability check).
-    print('second pass retest:', min(len(final), 40))
+    print('second pass retest:', min(len(final), 60))
     second = {}
-    for start in range(0, min(len(final), 40), 50):
+    for start in range(0, min(len(final), 60), 50):
         for r in xray_batch(final[start:start+50]):
             second[r['host'].lower()] = r['test_ms']
     confirmed = []
-    for c in final[:40]:
+    for c in final[:60]:
         ms2 = second.get(c['host'].lower())
         if ms2:
             c['test_ms2'] = ms2
             c['avg_ms'] = round((c['test_ms'] + ms2) / 2)
             confirmed.append(c)
-    confirmed.sort(key=lambda c: (NEAR.index(c['country']) if c['country'] in NEAR else 99, c['avg_ms']))
+    confirmed.sort(key=lambda c: (kind_pri(c), -c.get('cdn',0), c['avg_ms']))
     print('passed both rounds:', len(confirmed))
-    print('speed testing top', min(len(confirmed), 30))
-    speed_round(confirmed[:30])
-    for c in confirmed[30:]:
+    print('speed testing top', min(len(confirmed), 40))
+    speed_round(confirmed[:40])
+    for c in confirmed[40:]:
         c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
         c.setdefault('probe_ok', None); c.setdefault('jitter_ms', None)
     for c in confirmed:
@@ -428,21 +461,31 @@ def main():
             q += c['probe_ok'] * 12
         if c.get('speed_mbps'):
             q += min(c['speed_mbps'], 50)
+        q += c.get('cdn', 0) / 2
         q -= min((c.get('avg_ms') or 9999) / 50, 30)
         if c.get('jitter_ms'):
             q -= min(c['jitter_ms'] / 100, 20)
         c['quality'] = round(q, 1)
     confirmed.sort(key=lambda c: -c['quality'])
     print('top quality:', [(c['country'], c['quality'], c.get('probe_ok'), c.get('speed_mbps')) for c in confirmed[:10]])
-    final = confirmed + [c for c in final[40:]]
+    final = confirmed + [c for c in final[60:]]
     out = []
     for c in final:
-        c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms']); c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
+        c.setdefault('cdn', 0); c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms']); c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
         flag = ''.join(chr(0x1F1E6+ord(ch)-65) for ch in c['country']) if len(c['country'])==2 else ''
         proto = c['scheme'].upper() + (' Reality' if 'reality' in c['kind'] else ' TLS' if c['kind'].endswith('tls') else '')
-        renamed = c['line'].split('#')[0] + '#' + urllib.parse.quote(
-            f"{flag} {NAMES.get(c['country'], c['country'])} | {proto} | {CHANNEL}")
-        out.append({k: c[k] for k in ('line','source','scheme','host','port','kind','tcp_ms','test_ms','test_ms2','avg_ms','speed_mbps','probe_ok','probe_total','jitter_ms','quality','exit_ip','country','claimed')} | {'renamed': renamed})
+        label = f"{flag} {NAMES.get(c['country'], c['country'])} | {proto}" + (f" | {CHANNEL}" if CHANNEL else "")
+        if c['scheme'] == 'vmess':
+            # VMess links carry the name inside the base64 JSON (ps field);
+            # appending #remark breaks import in v2rayNG.
+            body = c['line'][8:].split('#')[0]
+            body += '=' * (-len(body) % 4)
+            j = json.loads(base64.urlsafe_b64decode(body))
+            j['ps'] = label
+            renamed = 'vmess://' + base64.b64encode(json.dumps(j, ensure_ascii=False).encode()).decode()
+        else:
+            renamed = c['line'].split('#')[0] + '#' + urllib.parse.quote(label)
+        out.append({k: c[k] for k in ('line','source','scheme','host','port','kind','tcp_ms','test_ms','test_ms2','avg_ms','speed_mbps','probe_ok','probe_total','jitter_ms','quality','exit_ip','country','claimed','cdn')} | {'renamed': renamed})
     (BASE/'results.json').write_text(json.dumps(
         {'generated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
          'tested_pool': len(pool), 'tcp_alive': len(alive), 'good': out},
