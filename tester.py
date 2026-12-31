@@ -450,9 +450,15 @@ def main():
             confirmed.append(c)
     confirmed.sort(key=lambda c: (0 if c['source']=='morpheus_verified' else 1, kind_pri(c), -c.get('cdn',0), c['avg_ms']))
     print('passed both rounds:', len(confirmed))
-    print('speed testing top', min(len(confirmed), 40))
-    speed_round(confirmed[:60])
-    for c in confirmed[60:]:
+    # Reserve probe/speed slots per family: 2027-01-01 phone feedback showed
+    # domain Reality configs ping well on Hamrah Aval (116-129ms) but were
+    # unstable, and they never reached the probe round before.
+    reality = sorted([c for c in confirmed if 'reality' in c['kind']], key=lambda c: c['avg_ms'])[:30]
+    others = [c for c in confirmed if c not in reality][:30]
+    probe_set = others + reality
+    print('speed testing', len(probe_set), 'reality slots', len(reality))
+    speed_round(probe_set)
+    for c in [c for c in confirmed if c not in probe_set]:
         c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
         c.setdefault('probe_ok', None); c.setdefault('jitter_ms', None)
     for c in confirmed:
