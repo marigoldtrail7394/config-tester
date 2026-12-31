@@ -401,9 +401,9 @@ def main():
         hosts.add(h)
         groups[(c['source'], c['kind'])].append(c)
     pool = []
-    while len(pool) < 1500 and any(groups.values()):
+    while len(pool) < 3000 and any(groups.values()):
         for key in sorted(groups, key=lambda k: -groups[k][0]['score'] if groups[k] else 0):
-            if groups[key] and len(pool) < 1500:
+            if groups[key] and len(pool) < 3000:
                 pool.append(groups[key].pop(0))
     print('candidate pool:', len(pool), collections.Counter(c['claimed'] for c in pool).most_common(15))
     with concurrent.futures.ThreadPoolExecutor(max_workers=60) as ex:
@@ -420,12 +420,12 @@ def main():
     print('alive kinds:', collections.Counter(c['kind'] for c in alive).most_common(12))
     print('tcp alive:', len(alive))
     good = []
-    for start in range(0, min(len(alive), 1000), 50):
+    for start in range(0, min(len(alive), 2000), 50):
         batch = alive[start:start+50]
         res = xray_batch(batch)
         good.extend(res)
         print(f'batch {start//50+1}: {len(res)}/{len(batch)} OK, total {len(good)}')
-        if len(good) >= 80:
+        if len(good) >= 160:
             break
     # rank: near exit country first, then test time; diversify by exit ip/host
     good.sort(key=lambda c: (0 if c['source']=='morpheus_verified' else 1, kind_pri(c), -c.get('cdn',0), NEAR.index(c['country']) if c['country'] in NEAR else 99, c['test_ms']))
@@ -436,13 +436,13 @@ def main():
         seen_exit.add(c['exit_ip']); seen_host.add(c['host'].lower()); final.append(c)
     # Second consecutive pass: retest the winners back-to-back and keep
     # only configs that pass BOTH rounds (stability check).
-    print('second pass retest:', min(len(final), 60))
+    print('second pass retest:', min(len(final), 80))
     second = {}
-    for start in range(0, min(len(final), 60), 50):
+    for start in range(0, min(len(final), 80), 50):
         for r in xray_batch(final[start:start+50]):
             second[r['host'].lower()] = r['test_ms']
     confirmed = []
-    for c in final[:60]:
+    for c in final[:80]:
         ms2 = second.get(c['host'].lower())
         if ms2:
             c['test_ms2'] = ms2
@@ -451,8 +451,8 @@ def main():
     confirmed.sort(key=lambda c: (0 if c['source']=='morpheus_verified' else 1, kind_pri(c), -c.get('cdn',0), c['avg_ms']))
     print('passed both rounds:', len(confirmed))
     print('speed testing top', min(len(confirmed), 40))
-    speed_round(confirmed[:40])
-    for c in confirmed[40:]:
+    speed_round(confirmed[:60])
+    for c in confirmed[60:]:
         c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
         c.setdefault('probe_ok', None); c.setdefault('jitter_ms', None)
     for c in confirmed:
@@ -469,7 +469,7 @@ def main():
         c['quality'] = round(q, 1)
     confirmed.sort(key=lambda c: -c['quality'])
     print('top quality:', [(c['country'], c['quality'], c.get('probe_ok'), c.get('speed_mbps')) for c in confirmed[:10]])
-    final = confirmed + [c for c in final[60:]]
+    final = confirmed + [c for c in final[80:]]
     out = []
     for c in final:
         c.setdefault('cdn', 0); c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms']); c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
