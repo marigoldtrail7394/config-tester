@@ -416,7 +416,7 @@ def main():
         if 'reality' in c['kind']:
             return 2
         return 3
-    alive.sort(key=lambda c: (kind_pri(c), -c.get('cdn',0), NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, c['tcp_ms']))
+    alive.sort(key=lambda c: (0 if c['source']=='morpheus_verified' else 1, kind_pri(c), -c.get('cdn',0), NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, c['tcp_ms']))
     print('alive kinds:', collections.Counter(c['kind'] for c in alive).most_common(12))
     print('tcp alive:', len(alive))
     good = []
@@ -428,7 +428,7 @@ def main():
         if len(good) >= 80:
             break
     # rank: near exit country first, then test time; diversify by exit ip/host
-    good.sort(key=lambda c: (kind_pri(c), -c.get('cdn',0), NEAR.index(c['country']) if c['country'] in NEAR else 99, c['test_ms']))
+    good.sort(key=lambda c: (0 if c['source']=='morpheus_verified' else 1, kind_pri(c), -c.get('cdn',0), NEAR.index(c['country']) if c['country'] in NEAR else 99, c['test_ms']))
     final, seen_exit, seen_host = [], set(), set()
     for c in good:
         if c['exit_ip'] in seen_exit or c['host'].lower() in seen_host:
@@ -448,7 +448,7 @@ def main():
             c['test_ms2'] = ms2
             c['avg_ms'] = round((c['test_ms'] + ms2) / 2)
             confirmed.append(c)
-    confirmed.sort(key=lambda c: (kind_pri(c), -c.get('cdn',0), c['avg_ms']))
+    confirmed.sort(key=lambda c: (0 if c['source']=='morpheus_verified' else 1, kind_pri(c), -c.get('cdn',0), c['avg_ms']))
     print('passed both rounds:', len(confirmed))
     print('speed testing top', min(len(confirmed), 40))
     speed_round(confirmed[:40])
@@ -462,6 +462,7 @@ def main():
         if c.get('speed_mbps'):
             q += min(c['speed_mbps'], 50)
         q += c.get('cdn', 0) / 2
+        if c['source'] == 'morpheus_verified': q += 25
         q -= min((c.get('avg_ms') or 9999) / 50, 30)
         if c.get('jitter_ms'):
             q -= min(c['jitter_ms'] / 100, 20)
