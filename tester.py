@@ -391,6 +391,8 @@ def main():
             c['score'] += 40
         if c['source'] in ('cnt','alirewa','alirewa2','kamaji'):
             c['score'] += 15
+        if ':' in c['host']:
+            c['score'] += 300  # IPv6: very stable on Hamrah Aval (2027-01-01)
     allc.sort(key=lambda c: (NEAR.index(c['claimed']) if c['claimed'] in NEAR else 99, -c['score']))
     groups = collections.defaultdict(list)
     hosts = set()
@@ -401,6 +403,16 @@ def main():
         hosts.add(h)
         groups[(c['source'], c['kind'])].append(c)
     pool = []
+    # All IPv6 candidates go into the pool first.
+    for key in list(groups):
+        keep = []
+        for c in groups[key]:
+            if ':' in c['host']:
+                pool.append(c)
+            else:
+                keep.append(c)
+        groups[key] = keep
+    print('ipv6 in pool:', len(pool))
     while len(pool) < 3000 and any(groups.values()):
         for key in sorted(groups, key=lambda k: -groups[k][0]['score'] if groups[k] else 0):
             if groups[key] and len(pool) < 3000:
@@ -408,11 +420,7 @@ def main():
     print('candidate pool:', len(pool), collections.Counter(c['claimed'] for c in pool).most_common(15))
     with concurrent.futures.ThreadPoolExecutor(max_workers=60) as ex:
         alive = [c for c in ex.map(tcp_check, pool) if c]
-    def domain_reality(c):
-        return c['kind'] == 'vless-tcp-reality' and ':' not in c['host'] and bool(re.search(r'[a-z]', c['host'].lower()))
     def kind_pri(c):
-        if domain_reality(c):
-            return -1
         if c['kind'] in ('vless-ws-tls','trojan-ws-tls','vmess-ws-tls','vless-grpc-tls','trojan-grpc-tls','vless-httpupgrade-tls'):
             return 0
         if 'tls' in c['kind']:
@@ -442,7 +450,7 @@ def main():
     # only configs that pass BOTH rounds (stability check).
     # Reserve second-pass slots for Reality too, else CDN kinds fill the
     # first 80 and Reality never reaches probe/speed testing.
-    reality_final = sorted([c for c in final if 'reality' in c['kind']], key=lambda c: (0 if domain_reality(c) else 1, c['test_ms']))[:40]
+    reality_final = sorted([c for c in final if 'reality' in c['kind']], key=lambda c: c['test_ms'])[:40]
     others_final = [c for c in final if c not in reality_final][:60]
     second_set = others_final + reality_final
     print('second pass retest:', len(second_set), 'reality', len(reality_final))
@@ -462,10 +470,10 @@ def main():
     # Reserve probe/speed slots per family: 2027-01-01 phone feedback showed
     # domain Reality configs ping well on Hamrah Aval (116-129ms) but were
     # unstable, and they never reached the probe round before.
-    reality = sorted([c for c in confirmed if 'reality' in c['kind']], key=lambda c: (0 if domain_reality(c) else 1, c['avg_ms']))[:30]
+    reality = sorted([c for c in confirmed if 'reality' in c['kind']], key=lambda c: c['avg_ms'])[:30]
     others = [c for c in confirmed if c not in reality][:30]
     probe_set = others + reality
-    print('speed testing', len(probe_set), 'reality slots', len(reality), 'domain-reality', sum(1 for c in probe_set if domain_reality(c)))
+    print('speed testing', len(probe_set), 'reality slots', len(reality))
     speed_round(probe_set)
     for c in [c for c in confirmed if c not in probe_set]:
         c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
