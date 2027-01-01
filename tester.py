@@ -409,10 +409,10 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=60) as ex:
         alive = [c for c in ex.map(tcp_check, pool) if c]
     def domain_reality(c):
-            return c['kind'] == 'vless-tcp-reality' and ':' not in c['host'] and bool(re.search(r'[a-z]', c['host'].lower()))
-def kind_pri(c):
-            if domain_reality(c):
-                return -1
+        return c['kind'] == 'vless-tcp-reality' and ':' not in c['host'] and bool(re.search(r'[a-z]', c['host'].lower()))
+    def kind_pri(c):
+        if domain_reality(c):
+            return -1
         if c['kind'] in ('vless-ws-tls','trojan-ws-tls','vmess-ws-tls','vless-grpc-tls','trojan-grpc-tls','vless-httpupgrade-tls'):
             return 0
         if 'tls' in c['kind']:
