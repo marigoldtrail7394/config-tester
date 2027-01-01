@@ -436,13 +436,18 @@ def main():
         seen_exit.add(c['exit_ip']); seen_host.add(c['host'].lower()); final.append(c)
     # Second consecutive pass: retest the winners back-to-back and keep
     # only configs that pass BOTH rounds (stability check).
-    print('second pass retest:', min(len(final), 80))
+    # Reserve second-pass slots for Reality too, else CDN kinds fill the
+    # first 80 and Reality never reaches probe/speed testing.
+    reality_final = sorted([c for c in final if 'reality' in c['kind']], key=lambda c: c['test_ms'])[:40]
+    others_final = [c for c in final if c not in reality_final][:60]
+    second_set = others_final + reality_final
+    print('second pass retest:', len(second_set), 'reality', len(reality_final))
     second = {}
-    for start in range(0, min(len(final), 80), 50):
-        for r in xray_batch(final[start:start+50]):
+    for start in range(0, len(second_set), 50):
+        for r in xray_batch(second_set[start:start+50]):
             second[r['host'].lower()] = r['test_ms']
     confirmed = []
-    for c in final[:80]:
+    for c in second_set:
         ms2 = second.get(c['host'].lower())
         if ms2:
             c['test_ms2'] = ms2
@@ -475,7 +480,7 @@ def main():
         c['quality'] = round(q, 1)
     confirmed.sort(key=lambda c: -c['quality'])
     print('top quality:', [(c['country'], c['quality'], c.get('probe_ok'), c.get('speed_mbps')) for c in confirmed[:10]])
-    final = confirmed + [c for c in final[80:]]
+    final = confirmed + [c for c in final if c not in confirmed]
     out = []
     for c in final:
         c.setdefault('cdn', 0); c.setdefault('test_ms2', None); c.setdefault('avg_ms', c['test_ms']); c.setdefault('speed_mbps', None); c.setdefault('probe_ok', None); c.setdefault('probe_total', None); c.setdefault('jitter_ms', None); c.setdefault('quality', None)
